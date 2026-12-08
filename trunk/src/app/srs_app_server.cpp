@@ -22,6 +22,7 @@ using namespace std;
 #include <srs_app_coworkers.hpp>
 #include <srs_app_heartbeat.hpp>
 #include <srs_app_http_api.hpp>
+#include <srs_app_bitrate_switch.hpp>
 #include <srs_app_http_conn.hpp>
 #include <srs_app_http_hooks.hpp>
 #include <srs_app_http_source.hpp>
@@ -98,6 +99,11 @@ srs_error_t srs_global_initialize()
 
     // Initialize stream publish token manager before _srs_rtmp_sources, which captures it.
     _srs_stream_publish_tokens = new SrsStreamPublishTokenManager();
+
+    _srs_bitrate_switches = new SrsBitrateSwitchManager();
+    if ((err = _srs_bitrate_switches->configure(_srs_config)) != srs_success) {
+        return srs_error_wrap(err, "bitrate switch config");
+    }
 
     _srs_rtmp_sources = new SrsRtmpSourceManager();
     _srs_rtmp_sources->assemble();
@@ -774,6 +780,9 @@ srs_error_t SrsServer::http_handle()
     }
     if ((err = http_api_mux_->handle("/api/v1/streams/", new SrsGoApiStreams())) != srs_success) {
         return srs_error_wrap(err, "handle streams");
+    }
+    if ((err = http_api_mux_->handle("/api/v1/bitrate_switch", new SrsGoApiBitrateSwitch())) != srs_success) {
+        return srs_error_wrap(err, "handle bitrate switch");
     }
     if ((err = http_api_mux_->handle("/api/v1/clients/", new SrsGoApiClients())) != srs_success) {
         return srs_error_wrap(err, "handle clients");

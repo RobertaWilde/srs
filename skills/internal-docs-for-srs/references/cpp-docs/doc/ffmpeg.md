@@ -353,6 +353,54 @@ Flash web pages can encode and publish RTMP streams to the server, and the audio
 
 Flash will disable audio when no audio is published, so FFMPEG may cannot discover the audio in the stream and will disable the audio.
 
+## Seamless Multi-Bitrate Switching
+
+The transcode engines publish the tiers as separate streams, for example `livestream_1080p`, `livestream_720p` and
+`livestream_480p`. Configure them as the tiers of one public stream:
+
+```bash
+vhost __defaultVhost__ {
+    bitrate_switch {
+        enabled on;
+        app live;
+        stream livestream;
+        min_interval 500;
+        prebuffer 200;
+        audio_fill 500;
+        tier 1080p {
+            stream livestream_1080p;
+            bitrate 3000;
+        }
+        tier 720p {
+            stream livestream_720p;
+            bitrate 1500;
+        }
+    }
+}
+```
+
+A player stays connected while its consumer moves from the current tier to the target tier. Before the move, SRS
+aligns the switch point to a target keyframe, prepares the target GOP, and fills the audio from the target tier up to
+the switch point, so the audio timeline has no hole. The switch is rejected, and counted by reason, when the target
+tier has no publisher or no keyframe, when its audio timestamp goes backward, or when it is too soon after the last
+switch.
+
+The switch table is keyed by stream, bitrate tier, switch point and buffer duration:
+
+```bash
+curl http://127.0.0.1:1985/api/v1/bitrate_switch?stream=live/livestream
+```
+
+The response has `stats` (`attempts`, `succeeded`, `failed`, the rejection counters, the success rate, the average
+buffer, audio fill and prepare-to-switch latency) and the `switch_points` table. Prepare and apply a switch:
+
+```bash
+curl -X POST 'http://127.0.0.1:1985/api/v1/bitrate_switch?stream=live/livestream&tier=720p'
+```
+
+The `stream` is the public stream or any of its physical tiers. The response includes the prepared switch point,
+buffer duration and audio fill duration.
+
 ## FFMPEG
 
 FFMPEG links:

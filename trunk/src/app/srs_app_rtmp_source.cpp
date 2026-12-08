@@ -11,6 +11,7 @@
 using namespace std;
 
 #include <srs_app_config.hpp>
+#include <srs_app_bitrate_switch.hpp>
 #include <srs_app_dash.hpp>
 #include <srs_app_dvr.hpp>
 #include <srs_app_encoder.hpp>
@@ -396,6 +397,7 @@ SrsMediaConsumer::SrsMediaConsumer()
 {
     jitter_ = new SrsRtmpJitter();
     queue_ = new SrsMessageQueue();
+    last_audio_ms_ = 0;
 }
 
 SrsMediaConsumer::~SrsMediaConsumer()
@@ -414,6 +416,11 @@ int64_t SrsMediaConsumer::get_time()
     return jitter_->get_time();
 }
 
+int64_t SrsMediaConsumer::last_audio_ms()
+{
+    return last_audio_ms_;
+}
+
 srs_error_t SrsMediaConsumer::enqueue(SrsMediaPacket *shared_msg, bool atc, SrsRtmpJitterAlgorithm ag)
 {
     srs_error_t err = srs_success;
@@ -424,6 +431,10 @@ srs_error_t SrsMediaConsumer::enqueue(SrsMediaPacket *shared_msg, bool atc, SrsR
         if ((err = jitter_->correct(msg, ag)) != srs_success) {
             return srs_error_wrap(err, "consume message");
         }
+    }
+
+    if (msg->is_audio() && !SrsFlvAudio::sh(msg->payload(), msg->size())) {
+        last_audio_ms_ = msg->timestamp_;
     }
 
     if ((err = queue_->enqueue(msg, NULL)) != srs_success) {
@@ -571,6 +582,11 @@ void SrsRtmpConsumer::wakeup()
         mw_waiting_ = false;
     }
 #endif
+}
+
+void SrsRtmpConsumer::switch_source(ISrsRtmpSource *source)
+{
+    source_ = source;
 }
 
 SrsGopCache::SrsGopCache()
@@ -1962,6 +1978,7 @@ SrsRtmpSource::SrsRtmpSource()
 #endif
     http_sources_ = _srs_http_sources;
     origin_hubs_ = _srs_origin_hubs;
+    bitrate_switches_ = _srs_bitrate_switches;
 }
 
 void SrsRtmpSource::assemble()
@@ -1989,6 +2006,10 @@ SrsRtmpSource::~SrsRtmpSource()
     srs_freep(req_);
     srs_freep(rtmp_bridge_);
 
+    if (bitrate_switches_ && !stream_key_.empty()) {
+        bitrate_switches_->bind_source(stream_key_, NULL);
+    }
+
     SrsContextId cid = source_id_;
     if (cid.empty())
         cid = pre_source_id_;
@@ -2005,6 +2026,7 @@ SrsRtmpSource::~SrsRtmpSource()
 #endif
     http_sources_ = NULL;
     origin_hubs_ = NULL;
+    bitrate_switches_ = NULL;
 }
 
 void SrsRtmpSource::dispose()
@@ -2074,6 +2096,10 @@ srs_error_t SrsRtmpSource::initialize(SrsSharedPtr<SrsRtmpSource> wrapper, ISrsR
     srs_assert(!req_);
 
     req_ = r->copy();
+    stream_key_ = req_->get_stream_url();
+    if (bitrate_switches_) {
+        bitrate_switches_->bind_source(stream_key_, this);
+    }
     atc_ = config_->get_atc(req_->vhost_);
 
     jitter_algorithm_ = (SrsRtmpJitterAlgorithm)config_->get_time_jitter(req_->vhost_);
@@ -2349,6 +2375,10 @@ srs_error_t SrsRtmpSource::on_audio_imp(SrsMediaPacket *msg)
         return err;
     }
 
+    if (bitrate_switches_) {
+        bitrate_switches_->on_source_audio(stream_key_, msg->timestamp_, msg);
+    }
+
     if ((err = gop_cache_->cache(msg)) != srs_success) {
         return srs_error_wrap(err, "gop cache consume audio");
     }
@@ -2429,6 +2459,10 @@ srs_error_t SrsRtmpSource::on_video_imp(SrsMediaPacket *msg)
         return srs_error_wrap(err, "meta update video");
     }
 
+    if (bitrate_switches_) {
+        bitrate_switches_->on_source_video(stream_key_, msg->timestamp_, false, is_sequence_header);
+    }
+
     if (rtmp_bridge_ && (err = rtmp_bridge_->on_video(msg, format_, is_sequence_header, drop_for_reduce)) != srs_success) {
         return srs_error_wrap(err, "bridge consume video");
     }
@@ -2444,6 +2478,11 @@ srs_error_t SrsRtmpSource::on_video_imp(SrsMediaPacket *msg)
 
     if (is_sequence_header) {
         return err;
+    }
+
+    if (bitrate_switches_) {
+        bool keyframe = SrsFlvVideo::keyframe(msg->payload(), msg->size());
+        bitrate_switches_->on_source_video(stream_key_, msg->timestamp_, keyframe, false);
     }
 
     if ((err = gop_cache_->cache(msg)) != srs_success) {
@@ -2600,6 +2639,10 @@ srs_error_t SrsRtmpSource::do_publish(SrsStreamProtocol publisher)
         publisher_idle_at_ = clk_->now();
     }
 
+    if (bitrate_switches_) {
+        bitrate_switches_->on_source_published(stream_key_, true);
+    }
+
     return err;
 }
 
@@ -2637,6 +2680,10 @@ void SrsRtmpSource::on_unpublish()
 
     if (!has_players()) {
         stream_die_at_ = clk_->now();
+    }
+
+    if (bitrate_switches_) {
+        bitrate_switches_->on_source_published(stream_key_, false);
     }
 
     // Set it only after every handler is done, especially the HTTP stream that unmounts its path,
@@ -2756,4 +2803,92 @@ bool SrsRtmpSource::has_players()
     }
 
     return rtmp_bridge_ && rtmp_bridge_->has_players();
+}
+
+std::string SrsRtmpSource::stream_key()
+{
+    return stream_key_;
+}
+
+int64_t SrsRtmpSource::playback_ms()
+{
+    return last_packet_time_;
+}
+
+static void srs_bitrate_switch_fill_free(std::vector<SrsMediaPacket *> &fills, int begin = 0)
+{
+    for (int i = begin; i < (int)fills.size(); i++) {
+        SrsMediaPacket *msg = fills.at(i);
+        srs_freep(msg);
+    }
+    fills.clear();
+}
+
+void SrsRtmpSource::adopt_consumer(SrsRtmpConsumer *consumer)
+{
+    on_player_start();
+    consumers_.push_back(consumer);
+}
+
+void SrsRtmpSource::release_consumer(SrsRtmpConsumer *consumer)
+{
+    std::vector<SrsRtmpConsumer *>::iterator it;
+    it = std::find(consumers_.begin(), consumers_.end(), consumer);
+    if (it != consumers_.end()) {
+        consumers_.erase(it);
+    }
+
+    on_player_stop();
+}
+
+srs_error_t SrsRtmpSource::switch_to(SrsRtmpSource *target, SrsBitrateSwitchPoint *point)
+{
+    srs_error_t err = srs_success;
+
+    if (!target || !point) {
+        return srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "bitrate switch without target");
+    }
+
+    if (can_publish_ || target->can_publish_) {
+        return srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "bitrate switch without publisher");
+    }
+
+    std::vector<SrsRtmpConsumer *> moving;
+    moving.swap(consumers_);
+
+    for (int i = 0; i < (int)moving.size(); i++) {
+        SrsRtmpConsumer *consumer = moving.at(i);
+
+        std::vector<SrsMediaPacket *> fills;
+        if (bitrate_switches_) {
+            if ((err = bitrate_switches_->copy_audio_fill(point->target_stream_, consumer->last_audio_ms(), point->switch_point_ms_, fills)) != srs_success) {
+                srs_bitrate_switch_fill_free(fills);
+                return srs_error_wrap(err, "copy audio fill");
+            }
+
+            for (int j = 0; j < (int)fills.size(); j++) {
+                SrsMediaPacket *msg = fills.at(j);
+                srs_error_t ferr = consumer->enqueue(msg, target->atc_, target->jitter_algorithm_);
+                srs_freep(msg);
+                if (ferr != srs_success) {
+                    srs_bitrate_switch_fill_free(fills, j + 1);
+                    return srs_error_wrap(ferr, "enqueue audio fill");
+                }
+            }
+            fills.clear();
+        }
+
+        if ((err = target->consumer_dumps(consumer, true, true, true)) != srs_success) {
+            for (int j = i; j < (int)moving.size(); j++) {
+                consumers_.push_back(moving.at(j));
+            }
+            return srs_error_wrap(err, "target consumer dumps");
+        }
+
+        target->adopt_consumer(consumer);
+        consumer->switch_source(target);
+    }
+
+    on_player_stop();
+    return err;
 }

@@ -12,6 +12,7 @@
 using namespace std;
 
 #include <srs_app_config.hpp>
+#include <srs_app_bitrate_switch.hpp>
 #include <srs_app_coworkers.hpp>
 #include <srs_app_dvr.hpp>
 #include <srs_app_http_conn.hpp>
@@ -283,6 +284,7 @@ srs_error_t SrsGoApiV1::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage *r
     urls->set("features", SrsJsonAny::str("the supported features of SRS"));
     urls->set("vhosts", SrsJsonAny::str("manage all vhosts or specified vhost"));
     urls->set("streams", SrsJsonAny::str("manage all streams or specified stream"));
+    urls->set("bitrate_switch", SrsJsonAny::str("query and switch the bitrate tiers of a stream"));
     urls->set("clients", SrsJsonAny::str("manage all clients or specified client, default query top 10 clients"));
     urls->set("forwards", SrsJsonAny::str("query all forwards or specified forward, filter by ?stream=id, default query top 10 forwards"));
     urls->set("raw", SrsJsonAny::str("raw api for srs, support CUID srs for instance the config"));
@@ -852,6 +854,178 @@ srs_error_t SrsGoApiStreams::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessa
     } else {
         return srs_go_http_error(w, SRS_CONSTS_HTTP_MethodNotAllowed);
     }
+
+    return srs_api_response(w, r, obj->dumps());
+}
+
+SrsGoApiBitrateSwitch::SrsGoApiBitrateSwitch()
+{
+    switches_ = _srs_bitrate_switches;
+}
+
+SrsGoApiBitrateSwitch::~SrsGoApiBitrateSwitch()
+{
+    switches_ = NULL;
+}
+
+static void srs_api_dump_bitrate_switch_stats(SrsJsonObject *obj, SrsBitrateSwitchStats &stats)
+{
+    obj->set("attempts", SrsJsonAny::integer(stats.attempts_));
+    obj->set("prepared", SrsJsonAny::integer(stats.prepared_));
+    obj->set("executed", SrsJsonAny::integer(stats.executed_));
+    obj->set("succeeded", SrsJsonAny::integer(stats.succeeded_));
+    obj->set("failed", SrsJsonAny::integer(stats.failed_));
+    obj->set("no_keyframe", SrsJsonAny::integer(stats.no_keyframe_));
+    obj->set("not_ready", SrsJsonAny::integer(stats.not_ready_));
+    obj->set("too_frequent", SrsJsonAny::integer(stats.too_frequent_));
+    obj->set("audio_rollback", SrsJsonAny::integer(stats.audio_rollback_));
+    obj->set("unknown_tier", SrsJsonAny::integer(stats.unknown_tier_));
+    obj->set("no_plan", SrsJsonAny::integer(stats.no_plan_));
+    obj->set("success_rate", SrsJsonAny::integer(stats.success_rate_percent()));
+    obj->set("average_buffer_ms", SrsJsonAny::integer(stats.average_buffer_ms()));
+    obj->set("average_audio_fill_ms", SrsJsonAny::integer(stats.average_audio_fill_ms()));
+    obj->set("average_latency_ms", SrsJsonAny::integer(stats.average_latency_ms()));
+    obj->set("max_buffer_ms", SrsJsonAny::integer(stats.max_buffer_ms_));
+    obj->set("max_latency_ms", SrsJsonAny::integer(stats.max_latency_ms_));
+}
+
+static void srs_api_dump_bitrate_switch_plan(SrsJsonObject *obj, SrsBitrateSwitchPoint *point)
+{
+    obj->set("stream", SrsJsonAny::str(point->stream_.c_str()));
+    obj->set("tier", SrsJsonAny::str(point->tier_.c_str()));
+    obj->set("target_stream", SrsJsonAny::str(point->target_stream_.c_str()));
+    obj->set("bitrate", SrsJsonAny::integer(point->bitrate_));
+    obj->set("switch_point_ms", SrsJsonAny::integer(point->switch_point_ms_));
+    obj->set("buffer_ms", SrsJsonAny::integer(point->buffer_ms_));
+    obj->set("audio_fill_ms", SrsJsonAny::integer(point->audio_fill_ms_));
+    obj->set("play_ms", SrsJsonAny::integer(point->play_ms_));
+    obj->set("prepared_at_ms", SrsJsonAny::integer(point->prepared_at_ms_));
+}
+
+srs_error_t SrsGoApiBitrateSwitch::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage *r)
+{
+    srs_error_t err = srs_success;
+
+    if (!switches_) {
+        return srs_api_response_code(w, r, ERROR_RTMP_STREAM_NOT_FOUND);
+    }
+
+    string stream = r->query_get("stream");
+
+    string group;
+    string current_tier;
+    if (!switches_->find_group(stream, group, current_tier)) {
+        if (!switches_->has_group(stream)) {
+            return srs_api_response_code(w, r, ERROR_RTMP_STREAM_NOT_FOUND);
+        }
+        group = stream;
+    }
+
+    SrsUniquePtr<SrsJsonObject> obj(SrsJsonAny::object());
+    obj->set("code", SrsJsonAny::integer(ERROR_SUCCESS));
+    obj->set("server", SrsJsonAny::str(_srs_stat->server_id().c_str()));
+    obj->set("service", SrsJsonAny::str(_srs_stat->service_id().c_str()));
+    obj->set("pid", SrsJsonAny::str(_srs_stat->service_pid().c_str()));
+    obj->set("stream", SrsJsonAny::str(group.c_str()));
+
+    if (r->is_http_get()) {
+        SrsBitrateSwitchStats stats = switches_->stats(group);
+        SrsJsonObject *data = SrsJsonAny::object();
+        obj->set("stats", data);
+        srs_api_dump_bitrate_switch_stats(data, stats);
+
+        SrsJsonArray *points = SrsJsonAny::array();
+        obj->set("switch_points", points);
+
+        vector<SrsBitrateSwitchPoint *> table;
+        switches_->table_dump(group, table);
+        for (int i = 0; i < (int)table.size(); i++) {
+            SrsBitrateSwitchPoint *point = table.at(i);
+            SrsJsonObject *item = SrsJsonAny::object();
+            points->append(item);
+            srs_api_dump_bitrate_switch_plan(item, point);
+        }
+
+        SrsBitrateSwitchPoint *pending = switches_->pending(group, switches_->active_tier(group));
+        SrsJsonObject *next = SrsJsonAny::object();
+        obj->set("pending", next);
+        if (pending) {
+            srs_api_dump_bitrate_switch_plan(next, pending);
+        }
+
+        return srs_api_response(w, r, obj->dumps());
+    }
+
+    if (!r->is_http_post()) {
+        return srs_go_http_error(w, SRS_CONSTS_HTTP_MethodNotAllowed);
+    }
+
+    string target_tier = r->query_get("tier");
+    if (target_tier.empty()) {
+        return srs_api_response_code(w, r, ERROR_SYSTEM_CONFIG_INVALID);
+    }
+
+    if (switches_->active_tier(group).empty()) {
+        SrsBitrateTierState *state = switches_->find_tier(group, current_tier);
+        if (!state) {
+            return srs_api_response_code(w, r, ERROR_RTMP_STREAM_NOT_FOUND);
+        }
+    } else {
+        current_tier = switches_->active_tier(group);
+    }
+
+    SrsBitrateTierState *current = switches_->find_tier(group, current_tier);
+    SrsBitrateTierState *target = switches_->find_tier(group, target_tier);
+    if (!current || !target) {
+        return srs_api_response_code(w, r, ERROR_RTMP_STREAM_NOT_FOUND);
+    }
+
+    SrsRtmpSource *current_source = switches_->find_source(current->stream_);
+    SrsRtmpSource *target_source = switches_->find_source(target->stream_);
+    obj->set("tier", SrsJsonAny::str(target_tier.c_str()));
+    obj->set("from_tier", SrsJsonAny::str(current_tier.c_str()));
+
+    if (!current_source || !target_source) {
+        obj->set("switch_code", SrsJsonAny::integer(SrsBitrateSwitchNotReady));
+        obj->set("reason", SrsJsonAny::str(srs_bitrate_switch_code_str(SrsBitrateSwitchNotReady)));
+        return srs_api_response(w, r, obj->dumps());
+    }
+
+    int64_t play_ms = current_source->playback_ms();
+    int64_t now_ms = srsu2ms(srs_time_now_cached());
+
+    SrsBitrateSwitchPoint *point = NULL;
+    SrsBitrateSwitchCode code = switches_->prepare_switch(group, target_tier, play_ms, now_ms, &point);
+    if (code != SrsBitrateSwitchOK) {
+        SrsBitrateSwitchStats stats = switches_->stats(group);
+        SrsJsonObject *data = SrsJsonAny::object();
+        obj->set("stats", data);
+        srs_api_dump_bitrate_switch_stats(data, stats);
+        obj->set("switch_code", SrsJsonAny::integer(code));
+        obj->set("reason", SrsJsonAny::str(srs_bitrate_switch_code_str(code)));
+        return srs_api_response(w, r, obj->dumps());
+    }
+
+    SrsJsonObject *plan = SrsJsonAny::object();
+    obj->set("plan", plan);
+    srs_api_dump_bitrate_switch_plan(plan, point);
+
+    srs_error_t merr = current_source->switch_to(target_source, point);
+    if (merr != srs_success) {
+        switches_->abort_switch(group, target_tier, SrsBitrateSwitchNotReady);
+        int code = srs_error_code(merr);
+        srs_freep(merr);
+        return srs_api_response_code(w, r, code);
+    }
+
+    code = switches_->execute_switch(group, target_tier, now_ms, &point);
+    obj->set("switch_code", SrsJsonAny::integer(code));
+    obj->set("reason", SrsJsonAny::str(srs_bitrate_switch_code_str(code)));
+
+    SrsBitrateSwitchStats stats = switches_->stats(group);
+    SrsJsonObject *data = SrsJsonAny::object();
+    obj->set("stats", data);
+    srs_api_dump_bitrate_switch_stats(data, stats);
 
     return srs_api_response(w, r, obj->dumps());
 }

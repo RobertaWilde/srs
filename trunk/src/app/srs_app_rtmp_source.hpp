@@ -61,6 +61,8 @@ class ISrsRtcSourceManager;
 class ISrsRtspSourceManager;
 #endif
 class ISrsHttpSourceManager;
+class SrsBitrateSwitchManager;
+class SrsBitrateSwitchPoint;
 
 // The time_jitter config:
 // full: the stream starts at zero and its timestamps always increase.
@@ -204,6 +206,7 @@ class SrsMediaConsumer : public ISrsMediaConsumer
 SRS_DECLARE_PROTECTED: // clang-format on
     SrsRtmpJitter *jitter_;
     SrsMessageQueue *queue_;
+    int64_t last_audio_ms_;
 
 public:
     SrsMediaConsumer();
@@ -212,6 +215,7 @@ public:
 public:
     virtual void set_queue_size(srs_utime_t queue_size);
     virtual int64_t get_time();
+    virtual int64_t last_audio_ms();
     // The consumer copies shared_msg; the caller keeps it.
     virtual srs_error_t enqueue(SrsMediaPacket *shared_msg, bool atc, SrsRtmpJitterAlgorithm ag);
     // On input, a positive count caps the messages to dump, and 0 means no cap. On output, it
@@ -251,6 +255,7 @@ public:
     virtual void wait(int nb_msgs, srs_utime_t msgs_duration);
 #endif
     virtual srs_error_t on_play_client_pause(bool is_pause);
+    virtual void switch_source(ISrsRtmpSource *source);
 
 public:
     virtual void wakeup();
@@ -615,6 +620,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
 #endif
     ISrsHttpSourceManager *http_sources_;
     ISrsOriginHubManager *origin_hubs_;
+    SrsBitrateSwitchManager *bitrate_switches_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -635,6 +641,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     SrsGopCache *gop_cache_;
     SrsMetaCache *meta_;
     SrsRtmpFormat *format_;
+    std::string stream_key_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -720,6 +727,16 @@ SRS_DECLARE_PRIVATE: // clang-format on
     void on_player_stop();
     // The players of this source and of the sources its bridge feeds.
     bool has_players();
+
+public:
+    virtual std::string stream_key();
+    virtual int64_t playback_ms();
+    virtual srs_error_t switch_to(SrsRtmpSource *target, SrsBitrateSwitchPoint *point);
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    virtual void adopt_consumer(SrsRtmpConsumer *consumer);
+    virtual void release_consumer(SrsRtmpConsumer *consumer);
 };
 
 #endif

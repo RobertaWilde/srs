@@ -2772,7 +2772,7 @@ srs_error_t SrsConfig::check_normal_config()
             if (n == "token_traverse") {
                 return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "vhost.token_traverse of %s is removed, check the clients of an edge by its HTTP hooks instead", vhost->arg0().c_str());
             }
-            if (n != "enabled" && n != "chunk_size" && n != "min_latency" && n != "tcp_nodelay" && n != "dvr" && n != "ingest" && n != "hls" && n != "http_hooks" && n != "forward" && n != "transcode" && n != "play" && n != "publish" && n != "cluster" && n != "security" && n != "http_remux" && n != "dash" && n != "http_static" && n != "exec" && n != "in_ack_size" && n != "out_ack_size" && n != "rtc" && n != "srt" && n != "rtsp") {
+            if (n != "enabled" && n != "chunk_size" && n != "min_latency" && n != "tcp_nodelay" && n != "dvr" && n != "ingest" && n != "hls" && n != "http_hooks" && n != "forward" && n != "transcode" && n != "bitrate_switch" && n != "play" && n != "publish" && n != "cluster" && n != "security" && n != "http_remux" && n != "dash" && n != "http_static" && n != "exec" && n != "in_ack_size" && n != "out_ack_size" && n != "rtc" && n != "srt" && n != "rtsp") {
                 return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "illegal vhost.%s", n.c_str());
             }
             if (n == "dvr") {
@@ -2898,6 +2898,22 @@ srs_error_t SrsConfig::check_normal_config()
                             string e = trans->at(k)->name_;
                             if (e != "enabled" && e != "vfilter" && e != "vcodec" && e != "vbitrate" && e != "vfps" && e != "vwidth" && e != "vheight" && e != "vthreads" && e != "vprofile" && e != "vpreset" && e != "vparams" && e != "acodec" && e != "abitrate" && e != "asample_rate" && e != "achannels" && e != "aparams" && e != "output" && e != "perfile" && e != "iformat" && e != "oformat") {
                                 return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "illegal vhost.transcode.engine.%s of %s", e.c_str(), vhost->arg0().c_str());
+                            }
+                        }
+                    }
+                }
+            } else if (n == "bitrate_switch") {
+                for (int j = 0; j < (int)conf->directives_.size(); j++) {
+                    SrsConfDirective *bs = conf->at(j);
+                    string m = bs->name_.c_str();
+                    if (m != "enabled" && m != "app" && m != "stream" && m != "min_interval" && m != "prebuffer" && m != "audio_fill" && m != "tier") {
+                        return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "illegal vhost.bitrate_switch.%s of %s", m.c_str(), vhost->arg0().c_str());
+                    }
+                    if (m == "tier") {
+                        for (int k = 0; k < (int)bs->directives_.size(); k++) {
+                            string e = bs->at(k)->name_;
+                            if (e != "stream" && e != "bitrate") {
+                                return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "illegal vhost.bitrate_switch.tier.%s of %s", e.c_str(), vhost->arg0().c_str());
                             }
                         }
                     }

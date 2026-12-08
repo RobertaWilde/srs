@@ -1,0 +1,14 @@
+Enable SRS_FORCE_PUBLIC4UTEST for utest to make private members public.
+Export SRS_JOBS=--jobs=16
+User config: --srt=on --gb28181=on --rtsp=on --utest=on --sanitizer=on --ffmpeg-opus=off --simulator=on
+Detail config: --prefix=/usr/local/srs --config=conf/srs.conf --osx=off --hls=on --dvr=on --ssl=on --https=on --ssl-1-0=off --ssl-local=off --sys-ssl=off --transcode=on --ingest=on --stat=on --http-callback=on --http-server=on --stream-converter=on --http-api=on --utest=on --srt=on --sys-srt=off --rtc=on --rtsp=on --gb28181=on --simulator=on --cxx11=off --cxx14=off --backtrace=on --ffmpeg-fit=on --sys-ffmpeg=off --ffmpeg-opus=off --nasm=on --srtp-nasm=on --sys-srtp=off --clean=on --gperf=off --gmc=off --gmd=off --gmp=off --gcp=off --gprof=off --static=off --shared-st=off --shared-srt=reserved --shared-ffmpeg=reserved --shared-srtp=reserved --log-verbose=off --log-info=off --log-trace=on --log-level_v2=on --gcov=off --debug=off --debug-stats=off --debug-nack-drop=off --cross-build=off --sanitizer=on --sanitizer-static=off --sanitizer-log=off --single-thread=on --signal-api=off --generic-linux=off --build-cache=on --cc=gcc --cxx=g++ --ar=ar --ld=ld --randlib=randlib
+Discover SRS version=8.0.84, major=8
+SRS_WORKDIR: ., SRS_OBJS: ./objs, SRS_PLATFORM: Platform-SRS8-Linux-6.18.58.1-GCC15.2.0-x86_64
+All outputs to: ./objs/Platform-SRS8-Linux-6.18.58.1-GCC15.2.0-x86_64
+SRS_JOBS: --jobs=16, SRS_DEPENDS_LIBS: /home/dev/feedback/uid73023/trunk/objs, OS_IS_LINUX: YES, OS_IS_UBUNTU: YES, OS_IS_X86_64: YES
+Checking required tools: perl gcc g++ make patch unzip automake pkg-config which
+Checking optional tools for SRT: tclsh cmake
+
+Missing dependencies (2): [31munzip tclsh[0m
+Please install missing dependencies by: [32msudo apt install -y unzip tclsh[0m
+Please install the missing dependencies above and rerun configure.

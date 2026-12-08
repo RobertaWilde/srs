@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid73023",
+  "B": "/home/dev/feedback/uid73023",
+  "sha": "e01b8aaa2ee5c1e0dd5f9a9b2087447cc0ef81aa",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "ossrs",
+    "repo": "srs",
+    "sha": "e01b8aaa2ee5c1e0dd5f9a9b2087447cc0ef81aa"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "srs",
+    "cloneUrl": "https://github.com/RobertaWilde/srs.git"
+  },
+  "at": "2026-12-08T00:12:41.616Z"
+}

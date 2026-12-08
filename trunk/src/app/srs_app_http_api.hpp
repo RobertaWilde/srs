@@ -24,6 +24,7 @@ class ISrsStatistic;
 class ISrsReloadStatus;
 class ISrsAppConfig;
 class ISrsCoWorkers;
+class SrsBitrateSwitchManager;
 
 #include <string>
 
@@ -234,6 +235,20 @@ SRS_DECLARE_PRIVATE: // clang-format on
 public:
     SrsGoApiStreams();
     virtual ~SrsGoApiStreams();
+
+public:
+    virtual srs_error_t serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage *r);
+};
+
+class SrsGoApiBitrateSwitch : public ISrsHttpHandler
+{
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    SrsBitrateSwitchManager *switches_;
+
+public:
+    SrsGoApiBitrateSwitch();
+    virtual ~SrsGoApiBitrateSwitch();
 
 public:
     virtual srs_error_t serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage *r);
